@@ -1,5 +1,5 @@
 from __future__ import annotations
-import ctypes, functools, os, pathlib, re, sys, sysconfig
+import ctypes, functools, os, pathlib, re, shutil, sys, sysconfig
 from tinygrad.helpers import ceildiv, getenv, DEBUG, OSX
 from typing import TYPE_CHECKING, get_args, Generic, ParamSpec, TypeVar
 
@@ -86,6 +86,14 @@ def init_c_struct_t(sz:int, fields: tuple[tuple, ...]):
   return CStruct
 def init_c_var(ty, creat_cb): return (creat_cb(v:=ty()), v)[1]
 
+@functools.cache
+def _nix_libdirs() -> list[str]:
+  if sys.platform != "linux" or not pathlib.Path("/nix/store").is_dir() or not (p := shutil.which("clang")): return []
+  if (orig := (cb := pathlib.Path(p).resolve()).parent.parent / "nix-support" / "orig-cc").is_file():
+    cb = pathlib.Path(orig.read_text().strip()) / "bin" / "clang"
+  if not ((cb := cb.resolve()).is_file() and str(cb).startswith("/nix/store/") and cb.stat().st_size < 10_000_000): return []
+  return list(dict.fromkeys(d.decode() for d in re.findall(rb'/nix/store/[^:\x00\s]+/lib', cb.read_bytes())))
+
 class DLL(ctypes.CDLL):
   _loaded_: dict[str, ctypes.CDLL] = {}
 
@@ -101,7 +109,7 @@ class DLL(ctypes.CDLL):
                            ["/usr/lib64", "/usr/lib", "/usr/local/lib"],
                   "nt": os.environ['PATH'].split(os.pathsep),
                   "darwin": ["/opt/homebrew/lib", f"/System/Library/Frameworks/{p}.framework", f"/System/Library/PrivateFrameworks/{p}.framework"],
-                  'linux': ["/usr/lib/wsl/lib/", '/lib', '/lib64', f"/lib/{sysconfig.get_config_var('MULTIARCH')}"] + mapped_dirs}
+                  'linux': ["/usr/lib/wsl/lib/", '/lib', '/lib64', f"/lib/{sysconfig.get_config_var('MULTIARCH')}"] + mapped_dirs + _nix_libdirs()}
       if (pth:=pathlib.Path(p)).is_absolute():
         if pth.is_file(): return p
         else: continue
