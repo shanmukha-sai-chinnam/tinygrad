@@ -1,6 +1,12 @@
-import subprocess, tempfile, pathlib
+import subprocess, tempfile, pathlib, shutil
 from tinygrad.renderer import Compiler, CompileError
 from tinygrad.helpers import getenv, capstone_flatdump, cpu_objdump
+
+def _clang_cc() -> str:
+  if cc := getenv("CC", ""): return cc
+  if (p := shutil.which("clang")) and (orig := pathlib.Path(p).resolve().parent.parent / "nix-support" / "orig-cc").is_file():
+    if (unwrapped := pathlib.Path(orig.read_text().strip()) / "bin" / "clang").is_file(): return str(unwrapped)
+  return "clang"
 
 class ClangCompiler(Compiler):
   def __init__(self, arch:list[str], cachekey="compile_clang_obj"):
@@ -18,7 +24,7 @@ class ClangCompiler(Compiler):
   def compile(self, src:str) -> bytes:
     """Compile C source to ELF object file (before linking)."""
     # -fno-math-errno is required for __builtin_sqrt to become an instruction instead of a function call
-    return subprocess.check_output([getenv("CC", 'clang'), '-c', '-x', 'c', '-O2', '-fPIC', '-ffreestanding', '-fno-math-errno', '-nostdlib',
+    return subprocess.check_output([_clang_cc(), '-c', '-x', 'c', '-O2', '-fPIC', '-ffreestanding', '-fno-math-errno', '-nostdlib',
                                     '-fno-ident', f'--target={self.arch}-none-unknown-elf', *self.args, '-', '-o', '-'], input=src.encode('utf-8'))
 
   def disassemble(self, lib: bytes): cpu_objdump(lib)
